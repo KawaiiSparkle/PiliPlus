@@ -13,7 +13,9 @@ on:
 jobs:
   build-macos-app:
     name: Release IOS
-    runs-on: macos-26
+    runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -25,6 +27,7 @@ jobs:
         with:
           channel: stable
           flutter-version-file: pubspec.yaml
+          cache: true
 
       - name: Set and Extract version
         shell: pwsh
@@ -34,6 +37,13 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 iOS
 
+      - name: Restore build cache from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x lib/scripts/ci_cache.sh
+          bash lib/scripts/ci_cache.sh restore ci-build-cache flutter-build-iOS.tar.zst
+
       - name: Build iOS
         run: |
           flutter build ios --release --no-codesign --dart-define-from-file=pili_release.json --no-pub
@@ -41,6 +51,14 @@ jobs:
           # make AltSign happy...
           find Payload/Runner.app/Frameworks -type d -name "*.framework" -exec codesign --force --sign - --preserve-metadata=identifier,entitlements {} \;
           zip -r9 PiliPlus_ios_${{env.version}}.ipa Payload/Runner.app
+
+      - name: Save build cache to Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash lib/scripts/ci_cache.sh save ci-build-cache flutter-build-iOS.tar.zst \
+            .dart_tool/flutter_build build/ios ios/Pods ios/.symlinks
 
       - name: Release
         if: ${{ github.event.inputs.tag != '' }}

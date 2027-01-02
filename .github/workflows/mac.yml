@@ -13,7 +13,9 @@ on:
 jobs:
   build-mac-app:
     name: Release Mac
-    runs-on: macos-26
+    runs-on: macos-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -25,6 +27,7 @@ jobs:
         with:
           channel: stable
           flutter-version-file: pubspec.yaml
+          cache: true
 
       - name: Set and Extract version
         shell: pwsh
@@ -34,8 +37,23 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 macOS
 
+      - name: Restore build cache from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x lib/scripts/ci_cache.sh
+          bash lib/scripts/ci_cache.sh restore ci-build-cache flutter-build-macOS.tar.zst
+
       - name: Build Mac
         run: flutter build macos --release --dart-define-from-file=pili_release.json --no-pub
+
+      - name: Save build cache to Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash lib/scripts/ci_cache.sh save ci-build-cache flutter-build-macOS.tar.zst \
+            .dart_tool/flutter_build build/macos macos/Pods macos/.symlinks
 
       - name: Prepare Upload
         run: |

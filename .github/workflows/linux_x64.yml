@@ -14,6 +14,8 @@ jobs:
   build-linux-app:
     name: Release Linux x64
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -41,9 +43,25 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 Linux
 
+      - name: Restore build cache from Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x lib/scripts/ci_cache.sh
+          bash lib/scripts/ci_cache.sh restore ci-build-cache flutter-build-Linux-x64.tar.zst
+
+
         #TODO: deb and rpm packages need to be build
       - name: Build Linux
         run: flutter build linux --release --dart-define-from-file=pili_release.json --no-pub
+
+      - name: Save build cache to Release
+        if: success()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash lib/scripts/ci_cache.sh save ci-build-cache flutter-build-Linux-x64.tar.zst \
+            .dart_tool/flutter_build build/linux
 
       - name: Package .tar.gz
         run: tar -zcvf PiliPlus_linux_${{ env.version }}_amd64.tar.gz -C build/linux/x64/release/bundle .

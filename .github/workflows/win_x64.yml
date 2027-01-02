@@ -14,6 +14,8 @@ jobs:
   build-windows-app:
     name: Release Windows x64
     runs-on: windows-latest
+    permissions:
+      contents: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v7
@@ -28,6 +30,7 @@ jobs:
         with:
           channel: stable
           flutter-version-file: pubspec.yaml
+          cache: true
 
       - name: Add fastforge and Inno Setup
         run: |
@@ -47,9 +50,26 @@ jobs:
         shell: pwsh
         run: lib/scripts/patch.ps1 windows
 
+      - name: Restore build cache from Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          chmod +x lib/scripts/ci_cache.sh
+          bash lib/scripts/ci_cache.sh restore ci-build-cache flutter-build-Windows.tar.zst
+
       - name: Build Windows
         run: |
           fastforge package --platform windows --targets exe --flutter-build-args="dart-define-from-file=pili_release.json,no-pub" --skip-clean
+
+      - name: Save build cache to Release
+        if: success()
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          bash lib/scripts/ci_cache.sh save ci-build-cache flutter-build-Windows.tar.zst \
+            .dart_tool/flutter_build build/windows
 
       - name: Prepare Upload
         run: |
