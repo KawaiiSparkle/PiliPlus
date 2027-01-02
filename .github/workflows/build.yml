@@ -151,12 +151,13 @@ jobs:
 
             - name: Rename
               run: |
-                  for file in build/app/outputs/flutter-apk/app-*-release.apk; do
-                    abi=$(echo "$file" | sed -E 's|.*app-(.*)-release\.apk|\1|')
-                    mv "$file" "PiliPlus_android_${{ env.version }}_${abi}.apk"
-                  done
                   if [ "${{ github.event.inputs.arm64_only }}" = "true" ]; then
-                    [ -f build/app/outputs/flutter-apk/app-release.apk ] && mv build/app/outputs/flutter-apk/app-release.apk "PiliPlus_android_${{ env.version }}_arm64-v8a.apk"
+                    mv build/app/outputs/flutter-apk/app-release.apk "PiliPlus_android_${{ env.version }}_arm64-v8a.apk"
+                  else
+                    for file in build/app/outputs/flutter-apk/app-*-release.apk; do
+                      abi=$(echo "$file" | sed -E 's|.*app-(.*)-release\.apk|\1|')
+                      mv "$file" "PiliPlus_android_${{ env.version }}_${abi}.apk"
+                    done
                   fi
               shell: bash
 
