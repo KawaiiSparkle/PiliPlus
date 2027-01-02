@@ -90,25 +90,6 @@ jobs:
                   sdkmanager "ndk;28.2.13676358" "cmake;3.22.1" >/dev/null 2>&1 || true
                   echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
 
-            - name: Cache pub packages
-              uses: actions/cache@v4
-              with:
-                  path: ~/.pub-cache
-                  key: ${{ runner.os }}-pub-${{ hashFiles('pubspec.lock') }}
-                  restore-keys: |
-                      ${{ runner.os }}-pub-
-
-            - name: Cache Flutter/Gradle build
-              uses: actions/cache@v4
-              with:
-                  path: |
-                      .dart_tool/flutter_build
-                      build/app/intermediates
-                      ~/.gradle/caches/build-cache-1
-                  key: ${{ runner.os }}-flutter-build-${{ hashFiles('pubspec.lock', 'pubspec.yaml', 'android/gradle.properties', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}-${{ github.sha }}
-                  restore-keys: |
-                      ${{ runner.os }}-flutter-build-${{ hashFiles('pubspec.lock', 'pubspec.yaml', 'android/gradle.properties', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}-
-                      ${{ runner.os }}-flutter-build-
 
             - name: Apply Patch
               shell: pwsh
@@ -118,6 +99,12 @@ jobs:
               run: |
                   echo "org.gradle.caching=true" >> android/gradle.properties
                   echo "org.gradle.parallel=true" >> android/gradle.properties
+            - name: Restore build cache from Release
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  chmod +x lib/scripts/ci_cache.sh
+                  lib/scripts/ci_cache.sh restore ci-build-cache flutter-build-${{ runner.os }}-${{ github.event.inputs.arm64_only == 'true' && 'arm64' || 'all' }}.tar.zst
 
             - name: Write key
               if: github.event_name == 'workflow_dispatch'
@@ -160,6 +147,14 @@ jobs:
                     done
                   fi
               shell: bash
+
+            - name: Save build cache to Release
+              if: success()
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  lib/scripts/ci_cache.sh save ci-build-cache flutter-build-${{ runner.os }}-${{ github.event.inputs.arm64_only == 'true' && 'arm64' || 'all' }}.tar.zst \
+                    .dart_tool/flutter_build build/app/intermediates "$HOME/.gradle/caches/build-cache-1"
 
             - name: Release
               if: ${{ github.event_name == 'workflow_dispatch' && github.event.inputs.tag != '' }}
