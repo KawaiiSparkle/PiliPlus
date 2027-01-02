@@ -9,32 +9,36 @@ cmd="$1"; tag="$2"; asset="$3"; shift 3
 repo="${GITHUB_REPOSITORY:?GITHUB_REPOSITORY not set}"
 workspace="${GITHUB_WORKSPACE:-.}"
 
+list_assets() {
+  gh api "repos/$repo/releases/tags/$tag" 2>/dev/null \
+    | python3 -c 'import sys,json; d=json.load(sys.stdin); [print(a["name"], a["id"], a["size"]) for a in d.get("assets",[])]' || true
+}
+
 case "$cmd" in
   restore)
     mkdir -p /tmp/ci-cache
     out="/tmp/ci-cache/$asset"
-    # 列出 Release 资产，按名称匹配；支持分卷（asset.partNN）
-    mapfile -t parts < <(gh api "repos/$repo/releases/tags/$tag" --jq '.assets[].name' 2>/dev/null | grep -E "^${asset}" | sort || true)
-    if [ ${#parts[@]} -eq 0 ]; then
+    mapfile -t lines < <(list_assets | grep -E "^${asset}(\\.part[0-9]+)? " | sort -k1)
+    if [ ${#lines[@]} -eq 0 ]; then
       echo "[ci-cache] no cache asset $asset yet, cold build"
       exit 0
     fi
     rm -f "$out" "$out".part*
-    for name in "${parts[@]}"; do
-      id=$(gh api "repos/$repo/releases/tags/$tag" --jq --arg n "$name" '.assets[] | select(.name==$n) | .id')
-      size=$(gh api "repos/$repo/releases/tags/$tag" --jq --arg n "$name" '.assets[] | select(.name==$n) | .size')
-      part="$out.part$(printf '%03d' ${#parts[@]})"
-      [ "$name" = "$asset" ] && part="$out"
+    idx=0
+    for line in "${lines[@]}"; do
+      read -r name id size <<< "$line"
+      part="$out"
+      [ ${#lines[@]} -gt 1 ] && part="$out.part$(printf '%03d' $idx)"
       for try in 1 2 3; do
         curl -fsSL --retry 3 --retry-delay 5 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" \
           "https://api.github.com/repos/$repo/releases/assets/$id" -o "$part" || true
         actual=$(stat -c%s "$part" 2>/dev/null || echo 0)
-        if [ "$actual" = "$size" ]; then break; fi
+        [ "$actual" = "$size" ] && break
         echo "[ci-cache] retry $try $name ($actual/$size)"; sleep 5
       done
+      idx=$((idx+1))
     done
-    # 分卷合并
-    if [ ${#parts[@]} -gt 1 ]; then
+    if [ ${#lines[@]} -gt 1 ]; then
       cat "$out".part* > "$out" && rm -f "$out".part*
     fi
     if [ ! -f "$out" ]; then echo "[ci-cache] download failed, cold build"; exit 0; fi
@@ -53,7 +57,10 @@ case "$cmd" in
     echo "[ci-cache] packed $asset ($(du -h "/tmp/ci-cache-out/$asset" | cut -f1))"
     gh release view "$tag" --repo "$repo" >/dev/null 2>&1 || \
       gh release create "$tag" --repo "$repo" --prerelease --title "CI build cache" --notes "Rolling build cache for CI. Auto-generated; safe to delete."
-    # 超过 ~1.9GB 自动分卷
+    # 清理旧的同名/分卷资产，避免残留旧分卷
+    for old in $(list_assets | awk -v a="$asset" '$1==a || index($1,a".part")==1 {print $1}'); do
+      gh release delete-asset "$tag" "$old" --repo "$repo" -y >/dev/null 2>&1 || true
+    done
     size=$(stat -c%s "/tmp/ci-cache-out/$asset")
     if [ "$size" -gt 1900000000 ]; then
       (cd /tmp/ci-cache-out && split -b 1800000000 -d -a 2 "$asset" "$asset.part")
@@ -66,8 +73,5 @@ case "$cmd" in
     fi
     echo "[ci-cache] uploaded $asset"
     ;;
-  *)
-    echo "unknown command: $cmd" >&2
-    exit 2
-    ;;
+  *) echo "unknown command: $cmd" >&2; exit 2 ;;
 esac
