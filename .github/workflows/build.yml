@@ -47,6 +47,12 @@ on:
                 default: ""
                 type: string
 
+            arm64_only:
+                description: "只构建 arm64-v8a（更快，供真机测试）"
+                required: false
+                default: false
+                type: boolean
+
 jobs:
     android:
         if: ${{ (github.event_name == 'pull_request' && github.repository == 'bggRGjQaUbCoE/PiliPlus') || github.event.inputs.build_android == 'true' }}
@@ -78,9 +84,40 @@ jobs:
                   flutter-version-file: pubspec.yaml
                   cache: true
 
+            - name: 预装 Android NDK 与 CMake
+              run: |
+                  yes | sdkmanager --licenses >/dev/null 2>&1 || true
+                  sdkmanager "ndk;28.2.13676358" "cmake;3.22.1" >/dev/null 2>&1 || true
+                  echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+            - name: Cache pub packages
+              uses: actions/cache@v4
+              with:
+                  path: ~/.pub-cache
+                  key: ${{ runner.os }}-pub-${{ hashFiles('pubspec.lock') }}
+                  restore-keys: |
+                      ${{ runner.os }}-pub-
+
+            - name: Cache Flutter/Gradle build
+              uses: actions/cache@v4
+              with:
+                  path: |
+                      .dart_tool/flutter_build
+                      build/app/intermediates
+                      ~/.gradle/caches/build-cache-1
+                  key: ${{ runner.os }}-flutter-build-${{ hashFiles('pubspec.lock', 'pubspec.yaml', 'android/gradle.properties', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}-${{ github.sha }}
+                  restore-keys: |
+                      ${{ runner.os }}-flutter-build-${{ hashFiles('pubspec.lock', 'pubspec.yaml', 'android/gradle.properties', 'android/**/*.gradle*', 'android/gradle/wrapper/gradle-wrapper.properties') }}-
+                      ${{ runner.os }}-flutter-build-
+
             - name: Apply Patch
               shell: pwsh
               run: lib/scripts/patch.ps1 android
+
+            - name: Enable Gradle build cache
+              run: |
+                  echo "org.gradle.caching=true" >> android/gradle.properties
+                  echo "org.gradle.parallel=true" >> android/gradle.properties
 
             - name: Write key
               if: github.event_name == 'workflow_dispatch'
@@ -100,7 +137,12 @@ jobs:
 
             - name: Flutter Build Release Apk
               if: ${{ github.event_name == 'workflow_dispatch' }}
-              run: flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --no-pub
+              run: |
+                  if [ "${{ github.event.inputs.arm64_only }}" = "true" ]; then
+                    flutter build apk --release --target-platform android-arm64 --dart-define-from-file=pili_release.json --no-pub
+                  else
+                    flutter build apk --release --split-per-abi --dart-define-from-file=pili_release.json --no-pub
+                  fi
 
             - name: Flutter Build Dev Apk
               if: ${{ github.event_name == 'pull_request' }}
@@ -113,6 +155,9 @@ jobs:
                     abi=$(echo "$file" | sed -E 's|.*app-(.*)-release\.apk|\1|')
                     mv "$file" "PiliPlus_android_${{ env.version }}_${abi}.apk"
                   done
+                  if [ "${{ github.event.inputs.arm64_only }}" = "true" ]; then
+                    [ -f build/app/outputs/flutter-apk/app-release.apk ] && mv build/app/outputs/flutter-apk/app-release.apk "PiliPlus_android_${{ env.version }}_arm64-v8a.apk"
+                  fi
               shell: bash
 
             - name: Release
